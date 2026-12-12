@@ -30,6 +30,7 @@ class ImporterTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.raw = Path(self.tmp.name) / "raw"
         self.conn = connect(":memory:")
+        self.addCleanup(self.conn.close)
         apply_migrations(self.conn)
 
     def tearDown(self):

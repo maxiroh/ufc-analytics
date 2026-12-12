@@ -20,7 +20,7 @@ from ufc.ingest.models import (
     ParsedEventsList,
 )
 
-BASE_URL = "http://ufcstats.com"
+BASE_URL = "https://www.ufcstats.com"  # сайт перенаправляет сюда с http://ufcstats.com
 
 _HEX_ID = r"[0-9a-f]{16}"
 _EVENT_HREF = re.compile(rf"/event-details/({_HEX_ID})/?$")
@@ -94,7 +94,12 @@ def _to_int(text: str | None) -> int | None:
 
 
 def detect_page_type(html: str) -> str:
-    """Определяет тип страницы: events_list, event_detail, challenge или unknown."""
+    """Определяет тип страницы: events_list, event_detail, fight_detail, fighter_detail, challenge или unknown."""
+    # Порядок важен: страница бойца тоже содержит таблицу боёв «как у турнира».
+    if "b-content__title-record" in html:
+        return "fighter_detail"
+    if "b-fight-details__persons" in html:
+        return "fight_detail"
     if "b-statistics__table-events" in html:
         return "events_list"
     if "b-fight-details__table_type_event-details" in html:

@@ -66,3 +66,73 @@ class ParsedEventDetail:
     location: str | None
     fights: list[FightRow]
     warnings: list[str] = field(default_factory=list)
+
+
+# ---------------------------------------------------------------------------
+# Страница одного боя (fight-details)
+# ---------------------------------------------------------------------------
+
+# Названия полей совпадают с колонками таблицы round_stats.
+STAT_FIELDS: tuple[str, ...] = (
+    "knockdowns",
+    "sig_str_landed", "sig_str_att",
+    "total_str_landed", "total_str_att",
+    "td_landed", "td_att",
+    "sub_att", "reversals", "control_seconds",
+    "head_landed", "head_att",
+    "body_landed", "body_att",
+    "leg_landed", "leg_att",
+    "distance_landed", "distance_att",
+    "clinch_landed", "clinch_att",
+    "ground_landed", "ground_att",
+)
+
+
+@dataclass
+class RoundLine:
+    """Статистика одного бойца за один раунд. None = данных нет (это не ноль)."""
+
+    source_fighter_id: str
+    round_number: int
+    values: dict = field(default_factory=dict)  # ключи из STAT_FIELDS
+
+
+@dataclass(frozen=True)
+class PageFighter:
+    source_fighter_id: str
+    full_name: str
+    nickname: str | None
+    outcome: str | None  # 'win' / 'loss' / 'draw' / 'no_contest' / None
+
+
+@dataclass
+class ParsedFightPage:
+    source_event_id: str | None
+    fighters: tuple[PageFighter, PageFighter]
+    title: str | None
+    is_title_bout: bool
+    bonuses: tuple[str, ...]
+    method_text: str | None  # например 'Decision - Unanimous'
+    end_round: int | None
+    end_time_seconds: int | None
+    time_format: str | None  # например '5 Rnd (5-5-5-5-5)'
+    scheduled_rounds: int | None
+    round_minutes: tuple[int, ...]  # длина каждого раунда в минутах, если указана
+    referee: str | None
+    details: str | None  # для досрочных побед; у решений судей пусто
+    rounds: list[RoundLine]
+    totals: dict  # {source_fighter_id: {поле: значение}} из таблицы Totals
+    warnings: list[str] = field(default_factory=list)
+
+
+@dataclass
+class ParsedFighterPage:
+    full_name: str
+    nickname: str | None
+    height_cm: float | None
+    weight_lbs: float | None
+    reach_cm: float | None
+    stance: str | None
+    date_of_birth: str | None
+    candidate_ids: set  # идентификаторы, общие для всех боёв в истории (должен остаться один)
+    warnings: list[str] = field(default_factory=list)

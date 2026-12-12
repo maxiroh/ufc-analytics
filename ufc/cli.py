@@ -84,8 +84,8 @@ def _cmd_import_html(args: argparse.Namespace) -> int:
     if not files:
         print("HTML-файлы не найдены.")
         return 1
-    if args.event_id and len(files) != 1:
-        print("Параметр --event-id можно использовать только с одним файлом.")
+    if (args.event_id or args.fighter_id) and len(files) != 1:
+        print("Параметры --event-id и --fighter-id можно использовать только с одним файлом.")
         return 1
 
     failures = 0
@@ -94,7 +94,11 @@ def _cmd_import_html(args: argparse.Namespace) -> int:
         for file in files:
             try:
                 result = import_html_file(
-                    conn, file, upcoming=args.upcoming, event_id=args.event_id
+                    conn,
+                    file,
+                    upcoming=args.upcoming,
+                    event_id=args.event_id,
+                    fighter_id=args.fighter_id,
                 )
             except ImportProblem as exc:
                 failures += 1
@@ -137,6 +141,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_imp.add_argument("paths", nargs="+", help="файлы .html или папки с ними")
     p_imp.add_argument("--upcoming", action="store_true", help="страница списка ПРЕДСТОЯЩИХ турниров")
     p_imp.add_argument("--event-id", help="16-символьный идентификатор турнира (для страницы турнира)")
+    p_imp.add_argument("--fighter-id", help="16-символьный идентификатор бойца (для страницы бойца)")
     p_imp.add_argument("--db", help="путь к файлу базы (по умолчанию data/ufc.db)")
     p_imp.set_defaults(func=_cmd_import_html)
 

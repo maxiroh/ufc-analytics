@@ -67,7 +67,7 @@ class EventsListTests(unittest.TestCase):
         self.assertEqual(first.event_date, "2026-12-12")
         self.assertEqual(first.location, "Las Vegas, Nevada, USA")
         self.assertEqual(first.status, "upcoming")
-        self.assertEqual(first.url, "http://ufcstats.com/event-details/fa2fca260beeb9c0")
+        self.assertEqual(first.url, "https://www.ufcstats.com/event-details/fa2fca260beeb9c0")
 
     def test_completed_events(self):
         second = self.parsed.events[1]

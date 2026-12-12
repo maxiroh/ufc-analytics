@@ -1,7 +1,9 @@
 .venv/
 __pycache__/
-*.py[cod]
-.pytest_cache/
-data/
-logs/
+*.pyc
+data/*.db
+data/*.db-wal
+data/*.db-shm
+data/raw_html/
+logs/*.log*
 .DS_Store

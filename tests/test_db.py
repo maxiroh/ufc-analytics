@@ -20,8 +20,9 @@ EXPECTED_TABLES = {
 }
 
 
-def make_db() -> sqlite3.Connection:
+def make_db(test: unittest.TestCase) -> sqlite3.Connection:
     conn = connect(":memory:")
+    test.addCleanup(conn.close)
     apply_migrations(conn)
     return conn
 
@@ -58,7 +59,7 @@ class MigrationTests(unittest.TestCase):
         self.assertEqual(versions, sorted(versions))
 
     def test_creates_all_tables(self):
-        conn = make_db()
+        conn = make_db(self)
         tables = {
             r[0]
             for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
@@ -67,13 +68,14 @@ class MigrationTests(unittest.TestCase):
 
     def test_second_run_applies_nothing(self):
         conn = connect(":memory:")
+        self.addCleanup(conn.close)
         first = apply_migrations(conn)
         second = apply_migrations(conn)
         self.assertTrue(first)
         self.assertEqual(second, [])
 
     def test_seed_source_present(self):
-        conn = make_db()
+        conn = make_db(self)
         row = conn.execute("SELECT id FROM sources WHERE name='ufcstats'").fetchone()
         self.assertEqual(row[0], 1)
 
@@ -85,7 +87,7 @@ class MigrationTests(unittest.TestCase):
             self.assertEqual(init_db(path), [])
 
     def test_db_info(self):
-        conn = make_db()
+        conn = make_db(self)
         info = get_db_info(conn)
         self.assertEqual(info["integrity_check"], "ok")
         self.assertEqual(info["schema_version"], max(v for v, _, _ in list_migrations()))
@@ -94,7 +96,7 @@ class MigrationTests(unittest.TestCase):
 
 class ConstraintTests(unittest.TestCase):
     def setUp(self):
-        self.conn = make_db()
+        self.conn = make_db(self)
 
     def test_duplicate_fighter_rejected(self):
         add_fighter(self.conn, "abc")
