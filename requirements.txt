@@ -1,0 +1,4 @@
+# Этап 2: разбор HTML-страниц.
+# beautifulsoup4 написана целиком на Python (без компилируемых частей), поэтому проблем
+# совместимости с Python 3.13 и macOS на Apple Silicon не ожидается.
+beautifulsoup4
