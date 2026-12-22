@@ -20,3 +20,11 @@ SOURCE_UFCSTATS: str = "ufcstats"
 
 # Папка, куда можно класть вручную сохранённые HTML-страницы UFCStats для импорта.
 INBOX_DIR: Path = DATA_DIR / "inbox"
+
+# --- Настройки загрузчика (Этап 3б) ---
+# Честный идентификатор программы. Мы не маскируемся под браузер.
+USER_AGENT: str = "ufc-analytics-personal-research/0.3 (personal non-commercial research)"
+# Минимальная пауза между запросами к сайту, секунд. Ниже этого значения не опускаемся.
+MIN_DELAY_SECONDS: float = 5.0
+# Разрешённые адреса: запросы и перенаправления только на эти хосты.
+ALLOWED_HOSTS: tuple[str, ...] = ("www.ufcstats.com", "ufcstats.com")

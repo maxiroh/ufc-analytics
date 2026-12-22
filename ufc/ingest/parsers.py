@@ -38,6 +38,8 @@ _MONTHS = {
     )
 }
 
+_SHORT_MONTHS = {name[:3]: number for name, number in _MONTHS.items()} | {"sept": 9}
+
 _OUTCOME_BY_FLAG = {
     "win": ("win", "loss"),
     "loss": ("loss", "win"),
@@ -68,7 +70,9 @@ def parse_date(text: str | None) -> str | None:
     match = re.match(r"^([A-Za-z]+)\s+(\d{1,2}),\s*(\d{4})$", _clean(text))
     if not match:
         return None
-    month = _MONTHS.get(match.group(1).lower())
+    word = match.group(1).lower()
+    # Сайт пишет даты рождения сокращённо ('Jul 13, 1978'), даты турниров полностью.
+    month = _MONTHS.get(word) or _SHORT_MONTHS.get(word)
     if month is None:
         return None
     day, year = int(match.group(2)), int(match.group(3))

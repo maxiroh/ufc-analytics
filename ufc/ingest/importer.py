@@ -57,12 +57,16 @@ class ImportResult:
         return "; ".join(parts) if parts else "нет данных"
 
 
-def _read_html(path: Path) -> tuple[str, bytes]:
-    data = path.read_bytes()
+def _read_html(path: Path, data: bytes | None = None) -> tuple[str, bytes]:
+    """Читает страницу из файла или берёт уже загруженные байты (data)."""
+    if data is None:
+        data = path.read_bytes()
     return data.decode("utf-8", errors="replace"), data
 
 
-def _cache_raw(conn, source_id: int, kind: str, path: Path, data: bytes, raw_dir: Path) -> tuple[str, int]:
+def _cache_raw(
+    conn, source_id: int, kind: str, path: Path, data: bytes, raw_dir: Path, url: str | None = None
+) -> tuple[str, int]:
     """Сохраняет копию страницы в кэш и записывает её в журнал. Возвращает (sha256, id записи)."""
     sha = hashlib.sha256(data).hexdigest()
     dest = raw_dir / kind / f"{sha}.html"
@@ -73,14 +77,16 @@ def _cache_raw(conn, source_id: int, kind: str, path: Path, data: bytes, raw_dir
     except OSError as exc:
         logger.warning("Не удалось сохранить копию в кэш (%s): %s", dest, exc)
         dest = None
-    url = f"local-file:{path.name}"
+    http_status = 200 if url else None  # настоящий адрес есть только у скачанных страниц
+    url = url or f"local-file:{path.name}"
     conn.execute(
         "INSERT OR IGNORE INTO raw_pages (source_id, url, fetched_at, http_status, content_sha256, file_path)"
-        " VALUES (?, ?, ?, NULL, ?, ?)",
+        " VALUES (?, ?, ?, ?, ?, ?)",
         (
             source_id,
             url,
             datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            http_status,
             sha,
             str(dest) if dest else None,
         ),
@@ -104,8 +110,10 @@ def import_events_list(
     path: Path,
     upcoming: bool = False,
     raw_dir: Path | None = None,
+    data: bytes | None = None,
+    source_url: str | None = None,
 ) -> ImportResult:
-    html, data = _read_html(path)
+    html, data = _read_html(path, data)
     try:
         parsed = parse_events_list(html, default_status="upcoming" if upcoming else "completed")
     except ParseError as exc:
@@ -114,7 +122,7 @@ def import_events_list(
     source_id = repo.get_source_id(conn)
     result = ImportResult(str(path), "events_list", warnings=list(parsed.warnings))
     with conn:
-        _cache_raw(conn, source_id, "events_list", path, data, raw_dir or config.RAW_HTML_DIR)
+        _cache_raw(conn, source_id, "events_list", path, data, raw_dir or config.RAW_HTML_DIR, source_url)
         for event in parsed.events:
             _, action = repo.upsert_event(conn, source_id, event)
             _count(result.counts, "events", action)
@@ -139,8 +147,10 @@ def import_event_detail(
     path: Path,
     event_id: str | None = None,
     raw_dir: Path | None = None,
+    data: bytes | None = None,
+    source_url: str | None = None,
 ) -> ImportResult:
-    html, data = _read_html(path)
+    html, data = _read_html(path, data)
     try:
         detail = parse_event_detail(html)
     except ParseError as exc:
@@ -191,7 +201,7 @@ def import_event_detail(
                 repo._merge_update(conn, "events", db_event_id, row, {"location": detail.location}),
             )
 
-        _cache_raw(conn, source_id, "event_detail", path, data, raw_dir or config.RAW_HTML_DIR)
+        _cache_raw(conn, source_id, "event_detail", path, data, raw_dir or config.RAW_HTML_DIR, source_url)
 
         for fight in detail.fights:
             fighter_ids = []
@@ -235,13 +245,16 @@ def import_fight_detail(
     conn: sqlite3.Connection,
     path: Path,
     raw_dir: Path | None = None,
+    data: bytes | None = None,
+    source_url: str | None = None,
+    expected_fight_id: str | None = None,
 ) -> ImportResult:
     """Импорт страницы боя: статистика по раундам и дополнения к карточке боя.
 
     Бой в базе ищется по турниру и паре бойцов (в самой странице нет идентификатора боя),
     поэтому страница турнира должна быть импортирована раньше.
     """
-    html, data = _read_html(path)
+    html, data = _read_html(path, data)
     try:
         page = parse_fight_page(html)
     except ParseError as exc:
@@ -264,6 +277,12 @@ def import_fight_detail(
         if len(rows) > 1:
             raise ImportProblem("В базе найдено несколько боёв этой пары на одном турнире: нужна ручная проверка.")
         fight_id = rows[0][0]
+        if expected_fight_id is not None:
+            actual = conn.execute("SELECT source_fight_id FROM fights WHERE id = ?", (fight_id,)).fetchone()[0]
+            if actual != expected_fight_id:
+                raise ImportProblem(
+                    f"Страница по адресу боя {expected_fight_id} содержит другой бой ({actual}). Данные не записаны."
+                )
 
         fighter_db_id = {
             r["source_fighter_id"]: r["id"]
@@ -286,7 +305,9 @@ def import_fight_detail(
                     f"отличается от сохранённого ({row['outcome']}), оставлено сохранённое"
                 )
 
-        _, raw_page_id = _cache_raw(conn, source_id, "fight_detail", path, data, raw_dir or config.RAW_HTML_DIR)
+        _, raw_page_id = _cache_raw(
+            conn, source_id, "fight_detail", path, data, raw_dir or config.RAW_HTML_DIR, source_url
+        )
 
         # Дополняем карточку боя тем, чего нет на странице турнира.
         fight_row = conn.execute("SELECT * FROM fights WHERE id = ?", (fight_id,)).fetchone()
@@ -366,9 +387,11 @@ def import_fighter_page(
     path: Path,
     fighter_id: str | None = None,
     raw_dir: Path | None = None,
+    data: bytes | None = None,
+    source_url: str | None = None,
 ) -> ImportResult:
     """Импорт страницы бойца: рост, размах, стойка, дата рождения, прозвище."""
-    html, data = _read_html(path)
+    html, data = _read_html(path, data)
     try:
         page = parse_fighter_page(html)
     except ParseError as exc:
@@ -403,7 +426,7 @@ def import_fighter_page(
                 f"Имя на странице {page.full_name!r} отличается от сохранённого {row['full_name']!r}, "
                 "имя оставлено прежним"
             )
-        _cache_raw(conn, source_id, "fighter_detail", path, data, raw_dir or config.RAW_HTML_DIR)
+        _cache_raw(conn, source_id, "fighter_detail", path, data, raw_dir or config.RAW_HTML_DIR, source_url)
         action = repo._merge_update(
             conn,
             "fighters",
@@ -429,21 +452,45 @@ def import_html_file(
     event_id: str | None = None,
     fighter_id: str | None = None,
     raw_dir: Path | None = None,
+    data: bytes | None = None,
+    source_url: str | None = None,
+    expected_fight_id: str | None = None,
+    expected_type: str | None = None,
 ) -> ImportResult:
-    """Определяет тип страницы и импортирует её."""
-    if not path.is_file():
+    """Определяет тип страницы и импортирует её.
+
+    expected_type: если задан (при автоматической загрузке), страница другого типа отклоняется.
+    """
+    if data is None and not path.is_file():
         raise ImportProblem(f"Файл не найден: {path}")
-    html, _ = _read_html(path)
+    html, data = _read_html(path, data)
     page_type = detect_page_type(html)
+    if expected_type is not None and page_type != expected_type:
+        raise ImportProblem(
+            f"Ожидалась страница типа {expected_type}, а получена {page_type}. Данные не записаны."
+        )
 
     if page_type == "events_list":
-        return import_events_list(conn, path, upcoming=upcoming, raw_dir=raw_dir)
+        return import_events_list(
+            conn, path, upcoming=upcoming, raw_dir=raw_dir, data=data, source_url=source_url
+        )
     if page_type == "event_detail":
-        return import_event_detail(conn, path, event_id=event_id, raw_dir=raw_dir)
+        return import_event_detail(
+            conn, path, event_id=event_id, raw_dir=raw_dir, data=data, source_url=source_url
+        )
     if page_type == "fight_detail":
-        return import_fight_detail(conn, path, raw_dir=raw_dir)
+        return import_fight_detail(
+            conn,
+            path,
+            raw_dir=raw_dir,
+            data=data,
+            source_url=source_url,
+            expected_fight_id=expected_fight_id,
+        )
     if page_type == "fighter_detail":
-        return import_fighter_page(conn, path, fighter_id=fighter_id, raw_dir=raw_dir)
+        return import_fighter_page(
+            conn, path, fighter_id=fighter_id, raw_dir=raw_dir, data=data, source_url=source_url
+        )
     if page_type == "challenge":
         raise ImportProblem(
             "Это страница проверки браузера, а не данные UFCStats. "
