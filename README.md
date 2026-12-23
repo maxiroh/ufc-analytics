@@ -43,7 +43,7 @@ ufc_analytics/
 2. Распакуйте архив поверх проекта:
    `unzip -o ~/Downloads/ufc_analytics_stage3.zip -d ~/`
 3. Новых библиотек нет, но на всякий случай: `python -m pip install -r requirements.txt`
-4. Тесты. Ожидаемый итог: `Ran 198 tests ... OK`
+4. Тесты. Ожидаемый итог: `Ran 206 tests ... OK`
    `python -m unittest discover -s tests`
 5. Импорт образцов в нужном порядке (список турниров, турнир, три боя, боец):
    `python -m ufc import-html tests/fixtures/events_completed.html tests/fixtures/event_detail.html tests/fixtures/fight_5round_dec.html tests/fixtures/fight_ko.html tests/fixtures/fight_sub.html tests/fixtures/fighter.html`
@@ -165,6 +165,15 @@ ufc_analytics/
 частотами, `predict` показывает частоты и пишет об этом.
 
 Гипотетические пары лучше запускать с `--no-save`, чтобы журнал содержал только настоящие бои.
+
+## Этап 8: профиль стиля и проверка стилистических признаков
+
+`python -m ufc style Sean Strickland` - перцентили борьбы, темпа, дистанции и т.д., описание стиля,
+изменения за последние 5 боёв и результаты по типам соперников (выборки малы, это не доказательство).
+Базовую дисциплину (бокс, самбо...) по этим данным определить нельзя.
+
+`python -m ufc matchup-test` - проверяет на валидации, улучшают ли прогноз признаки взаимодействия
+стилей (тейкдауны против защиты от них и т.п.). В predict они добавляются только если это доказано.
 
 ## Как просмотреть статистику раундов
 

@@ -134,6 +134,8 @@ class MethodReport:
     shares: list = field(default_factory=list)  # (класс, средний прогноз, факт) на валидации
     test: dict = field(default_factory=dict)
     difference: tuple | None = None
+    n_five: int = 0
+    shares_five: list = field(default_factory=list)  # то же для пятираундовых боёв на валидации
 
 
 def _summary(proba, y):
@@ -162,6 +164,13 @@ def evaluate_method(conn: sqlite3.Connection, source: str = "ufcstats", final: b
     report.shares = [
         (label, float(runs[best][:, k].mean()), float((y[i1:i2] == k).mean())) for k, label in enumerate(CLASSES)
     ]
+    five = np.array([k[1] for k in keys[i1:i2]], dtype=bool)
+    report.n_five = int(five.sum())
+    if report.n_five:
+        report.shares_five = [
+            (label, float(runs[best][five, k].mean()), float((y[i1:i2][five] == k).mean()))
+            for k, label in enumerate(CLASSES)
+        ]
     if final:
         n = len(y)
         model_test = walk_forward_method(make_model, x, y, dates, i2, n)
@@ -183,6 +192,10 @@ def format_method_report(r: MethodReport) -> str:
     lines.append("\nСредний прогноз и фактическая доля на валидации:")
     for label, predicted, actual in r.shares:
         lines.append(f"  {label:<28}прогноз {predicted:.1%}, факт {actual:.1%}")
+    if r.shares_five:
+        lines.append(f"Отдельно пятираундовые бои ({r.n_five}):")
+        for label, predicted, actual in r.shares_five:
+            lines.append(f"  {label:<28}прогноз {predicted:.1%}, факт {actual:.1%}")
     if r.test:
         lines.append("")
         lines += table(f"ТЕСТ (с {r.test_start}):", r.test)

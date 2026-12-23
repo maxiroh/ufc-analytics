@@ -233,3 +233,22 @@ def build_features(
 ) -> dict[int, list[float]]:
     """Разности показателей для модели победителя. elo_ratings: {fight_id: (рейтинг A, рейтинг B)}."""
     return difference_features(build_vectors(conn, records), elo_ratings)
+
+
+MATCHUP_NAMES = ("m_takedowns", "m_striking", "m_submissions", "m_knockout", "m_control")
+
+
+def matchup_features(vectors: dict[int, tuple[dict, dict]], fight_id: int) -> list[float]:
+    """Взаимодействие сильных сторон одного со слабыми другого (A против B минус B против A)."""
+    a, b = vectors[fight_id]
+
+    def attack(x, y):
+        return (
+            x["td_per_15"] * (1 - y["td_defense"]),
+            x["sig_per_min"] * (1 - y["str_defense"]),
+            x["sub_att_per_15"] * y["sub_loss_rate"],
+            x["kd_per_15"] * y["ko_loss_rate"],
+            x["control_share"] * y["controlled_share"],
+        )
+
+    return [p - q for p, q in zip(attack(a, b), attack(b, a))]

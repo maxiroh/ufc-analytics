@@ -209,6 +209,59 @@ def _cmd_train_method(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_style(args: argparse.Namespace) -> int:
+    from datetime import date
+
+    try:
+        from ufc.predict import PredictError, find_fighter
+        from ufc.style import NotEnoughStats, format_style, style_profile
+    except ImportError as exc:
+        print(f"Не установлены библиотеки машинного обучения ({exc.name}).")
+        return 1
+    path = Path(args.db) if args.db else config.DB_PATH
+    if not path.exists():
+        print(f"Файл базы не найден: {path}")
+        return 1
+    try:
+        as_of = date.fromisoformat(args.date).isoformat() if args.date else date.today().isoformat()
+    except ValueError:
+        print("Дата должна быть в формате ГГГГ-ММ-ДД.")
+        return 1
+    conn = connect(path)
+    try:
+        fighter = find_fighter(conn, " ".join(args.name), args.source)
+        profile = style_profile(conn, fighter["id"], as_of)
+    except (PredictError, NotEnoughStats) as exc:
+        print(exc)
+        return 1
+    finally:
+        conn.close()
+    print(format_style(fighter["full_name"], as_of, profile))
+    return 0
+
+
+def _cmd_matchup_test(args: argparse.Namespace) -> int:
+    try:
+        from ufc.models.train import format_matchup_report, test_matchup
+    except ImportError as exc:
+        print(f"Не установлены библиотеки машинного обучения ({exc.name}).")
+        return 1
+    path = Path(args.db) if args.db else config.DB_PATH
+    if not path.exists():
+        print(f"Файл базы не найден: {path}")
+        return 1
+    conn = connect(path)
+    try:
+        report = test_matchup(conn, args.source)
+    except NotEnoughData as exc:
+        print(exc)
+        return 1
+    finally:
+        conn.close()
+    print(format_matchup_report(report))
+    return 0
+
+
 def _cmd_predict(args: argparse.Namespace) -> int:
     try:
         from ufc.predict import PredictError, format_prediction, predict, save_prediction, split_matchup
@@ -462,6 +515,18 @@ def build_parser() -> argparse.ArgumentParser:
     p_method.add_argument("--source", default=config.SOURCE_UFCSTATS, help="источник в базе")
     p_method.add_argument("--db", help="путь к файлу базы (по умолчанию data/ufc.db)")
     p_method.set_defaults(func=_cmd_train_method)
+
+    p_style = sub.add_parser("style", help="профиль стиля бойца по статистике")
+    p_style.add_argument("name", nargs="+", help="имя бойца")
+    p_style.add_argument("--date", help="на какую дату (по умолчанию сегодня)")
+    p_style.add_argument("--source", default=config.SOURCE_UFCSTATS, help="источник в базе")
+    p_style.add_argument("--db", help="путь к файлу базы (по умолчанию data/ufc.db)")
+    p_style.set_defaults(func=_cmd_style)
+
+    p_match = sub.add_parser("matchup-test", help="проверить, помогают ли стилистические взаимодействия прогнозу")
+    p_match.add_argument("--source", default=config.SOURCE_UFCSTATS, help="источник в базе")
+    p_match.add_argument("--db", help="путь к файлу базы (по умолчанию data/ufc.db)")
+    p_match.set_defaults(func=_cmd_matchup_test)
 
     p_env = sub.add_parser("check-env", help="проверить Python, macOS и библиотеки")
     p_env.add_argument("--deep", action="store_true", help="мини-обучение моделей")

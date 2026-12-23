@@ -28,7 +28,7 @@ from ufc.evaluation.walkforward import (
     Scores,
     split_points,
 )
-from ufc.features.pit import FEATURE_NAMES, build_features
+from ufc.features.pit import FEATURE_NAMES, build_vectors, difference_features, matchup_features
 from ufc.features.records import load_fight_records
 from ufc.ratings.baselines import win_rate_baseline
 from ufc.ratings.elo import run_elo
@@ -159,7 +159,7 @@ def _scores(p, y) -> Scores:
     return Scores(len(p), log_loss(p, y), brier_score(p, y), accuracy(p, y))
 
 
-def prepare(conn: sqlite3.Connection, source: str = "ufcstats"):
+def prepare(conn: sqlite3.Connection, source: str = "ufcstats", with_matchup: bool = False):
     """Данные для моделей: только бои с победителем, по порядку дат."""
     records, _ = load_fight_records(conn, source)
     decisive = sum(1 for r in records if r.result in ("a", "b"))
@@ -180,7 +180,10 @@ def prepare(conn: sqlite3.Connection, source: str = "ufcstats"):
     _, preds, scorable = runs[best_k]
 
     ratings = {p.record.fight_id: (p.rating_a, p.rating_b) for p in preds}
-    features = build_features(conn, records, ratings)
+    vectors = build_vectors(conn, records)
+    features = difference_features(vectors, ratings)
+    if with_matchup:
+        features = {fid: row + matchup_features(vectors, fid) for fid, row in features.items()}
     x = np.array([features[p.record.fight_id] for p in scorable], dtype=float)
     y = np.array([int(p.record.result == "a") for p in scorable])
     dates = [p.record.date for p in scorable]
@@ -274,3 +277,40 @@ def format_train_report(r: TrainReport) -> str:
     else:
         lines.append("\nТест не показан. Когда настройки устраивают, запустите: python -m ufc train --final")
     return "\n".join(lines)
+
+
+@dataclass
+class MatchupReport:
+    validation_start: str
+    n: int
+    base: Scores
+    extended: Scores
+    difference: tuple
+
+
+def test_matchup(conn: sqlite3.Connection, source: str = "ufcstats", settings=(0.01, 0.03, 0.1)) -> MatchupReport:
+    """Помогают ли стилистические взаимодействия прогнозу? Проверка только на валидации."""
+    results = []
+    for with_matchup in (False, True):
+        x, y, dates, _ = prepare(conn, source, with_matchup=with_matchup)
+        i1, i2 = split_points(dates)
+        runs = [walk_forward(lambda c=c: make_pipeline(StandardScaler(), make_logistic(c)), x, y, dates, i1, i2)
+                for c in settings]
+        results.append(min(runs, key=lambda p: _scores(p, y[i1:i2]).log_loss))
+    base, extended = results
+    return MatchupReport(
+        dates[i1], i2 - i1, _scores(base, y[i1:i2]), _scores(extended, y[i1:i2]),
+        bootstrap_difference(extended, base, y[i1:i2], dates[i1:i2]),
+    )
+
+
+def format_matchup_report(r: MatchupReport) -> str:
+    d, low, high = r.difference
+    verdict = ("признаки помогают: их стоит добавить в predict" if high < 0
+               else "признаки вредят" if low > 0 else "улучшение не доказано, в predict не добавляем")
+    return "\n".join([
+        f"=== Стилистические признаки (валидация с {r.validation_start}, {r.n} боёв) ===",
+        f"  без них  LogLoss {r.base.log_loss:.4f}, точность {r.base.accuracy:.3f}",
+        f"  с ними   LogLoss {r.extended.log_loss:.4f}, точность {r.extended.accuracy:.3f}",
+        f"  разница {d:+.4f} [{low:+.4f}; {high:+.4f}] -> {verdict}",
+    ])
