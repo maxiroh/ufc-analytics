@@ -43,7 +43,7 @@ ufc_analytics/
 2. Распакуйте архив поверх проекта:
    `unzip -o ~/Downloads/ufc_analytics_stage3.zip -d ~/`
 3. Новых библиотек нет, но на всякий случай: `python -m pip install -r requirements.txt`
-4. Тесты. Ожидаемый итог: `Ran 189 tests ... OK`
+4. Тесты. Ожидаемый итог: `Ran 198 tests ... OK`
    `python -m unittest discover -s tests`
 5. Импорт образцов в нужном порядке (список турниров, турнир, три боя, боец):
    `python -m ufc import-html tests/fixtures/events_completed.html tests/fixtures/event_detail.html tests/fixtures/fight_5round_dec.html tests/fixtures/fight_ko.html tests/fixtures/fight_sub.html tests/fixtures/fighter.html`
@@ -154,6 +154,17 @@ ufc_analytics/
 
 Обновление данных после турнира: скачать архив набора, распаковать в `data/external/`, выполнить
 `python -m ufc import-dataset data/external/scrape_ufc_stats-main`.
+
+## Этап 7: способ победы
+
+`python -m ufc train-method` проверяет модель «нокаут / сабмишен / решение» на валидации и сравнивает
+её с простыми частотами по категории и числу раундов; `--final` показывает тестовые бои.
+
+`predict` теперь выводит вероятности способов победы. Параметры: `--rounds 5` для главных и титульных
+боёв, `--weight "Welterweight"` для категории будущего боя. Если модель не доказала преимущество над
+частотами, `predict` показывает частоты и пишет об этом.
+
+Гипотетические пары лучше запускать с `--no-save`, чтобы журнал содержал только настоящие бои.
 
 ## Как просмотреть статистику раундов
 

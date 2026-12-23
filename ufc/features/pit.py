@@ -80,6 +80,7 @@ class _Career:
         self.ko_wins = 0
         self.sub_wins = 0
         self.ko_losses = 0
+        self.sub_losses = 0
         self.streak = 0
         self.last_date: str | None = None
         self.stats = _Totals()
@@ -122,6 +123,7 @@ def _vector(c: _Career, profile: dict, day: str, prior: dict) -> dict:
         "ko_win_rate": c.ko_wins / (c.n + 2),
         "sub_win_rate": c.sub_wins / (c.n + 2),
         "ko_loss_rate": c.ko_losses / (c.n + 2),
+        "sub_loss_rate": c.sub_losses / (c.n + 2),
         "layoff": layoff,
         "debut": 1.0 if c.n == 0 else 0.0,
         "age": age,
@@ -161,33 +163,22 @@ def _load_fight_info(conn: sqlite3.Connection) -> tuple[dict, dict, dict]:
     return info, stats, profiles
 
 
-def build_features(
-    conn: sqlite3.Connection, records: list[FightRecord], elo_ratings: dict[int, tuple[float, float]]
-) -> dict[int, list[float]]:
-    """Возвращает {fight_id: [признаки A - B в порядке FEATURE_NAMES]}.
-
-    elo_ratings: {fight_id: (рейтинг A до боя, рейтинг B до боя)}.
-    """
+def build_vectors(conn: sqlite3.Connection, records: list[FightRecord]) -> dict[int, tuple[dict, dict]]:
+    """Показатели каждого бойца перед боем: {fight_id: (показатели A, показатели B)}."""
     info, stats, profiles = _load_fight_info(conn)
     careers: dict[int, _Career] = defaultdict(_Career)
     glob = _Totals()
-    out: dict[int, list[float]] = {}
+    out: dict[int, tuple[dict, dict]] = {}
 
     ordered = sorted(records, key=lambda r: (r.date, r.fight_id))
     for day, group in groupby(ordered, key=lambda r: r.date):
         today = list(group)
         prior = _priors(glob)
         for r in today:
-            if r.fight_id not in elo_ratings:
-                continue
-            a = _vector(careers[r.a_id], profiles.get(r.a_id, {}), day, prior)
-            b = _vector(careers[r.b_id], profiles.get(r.b_id, {}), day, prior)
-            ra, rb = elo_ratings[r.fight_id]
-            row = [(ra - rb) / 400.0]
-            for name in FEATURE_NAMES[1:]:
-                x, y = a[name], b[name]
-                row.append(0.0 if x is None or y is None else float(x - y))
-            out[r.fight_id] = row
+            out[r.fight_id] = (
+                _vector(careers[r.a_id], profiles.get(r.a_id, {}), day, prior),
+                _vector(careers[r.b_id], profiles.get(r.b_id, {}), day, prior),
+            )
 
         # Только теперь обновляем состояние результатами этого дня.
         for r in today:
@@ -216,4 +207,29 @@ def build_features(
                 else:
                     c.streak = c.streak - 1 if c.streak < 0 else -1
                     c.ko_losses += method == "KO/TKO"
+                    c.sub_losses += method == "SUB"
     return out
+
+
+def difference_features(
+    vectors: dict[int, tuple[dict, dict]], elo_ratings: dict[int, tuple[float, float]]
+) -> dict[int, list[float]]:
+    """{fight_id: [признаки A - B в порядке FEATURE_NAMES]} для боёв, у которых есть рейтинг."""
+    out: dict[int, list[float]] = {}
+    for fight_id, (ra, rb) in elo_ratings.items():
+        if fight_id not in vectors:
+            continue
+        a, b = vectors[fight_id]
+        row = [(ra - rb) / 400.0]
+        for name in FEATURE_NAMES[1:]:
+            x, y = a[name], b[name]
+            row.append(0.0 if x is None or y is None else float(x - y))
+        out[fight_id] = row
+    return out
+
+
+def build_features(
+    conn: sqlite3.Connection, records: list[FightRecord], elo_ratings: dict[int, tuple[float, float]]
+) -> dict[int, list[float]]:
+    """Разности показателей для модели победителя. elo_ratings: {fight_id: (рейтинг A, рейтинг B)}."""
+    return difference_features(build_vectors(conn, records), elo_ratings)

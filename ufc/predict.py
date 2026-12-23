@@ -17,8 +17,9 @@ import numpy as np
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
-from ufc.features.pit import FEATURE_NAMES, build_features
+from ufc.features.pit import FEATURE_NAMES, build_vectors, difference_features
 from ufc.features.records import FightRecord, load_fight_records
+from ufc.models.method import CLASSES, fit_method, method_dataset, predict_method, weight_limit
 from ufc.models.train import make_logistic, symmetric_predict
 from ufc.ratings.elo import run_elo
 
@@ -168,6 +169,7 @@ def fighter_summary(conn: sqlite3.Connection, fighter_id: int, as_of: str) -> di
         "sapm": div(opp["sig_str_landed"], seconds, 60),
         "str_acc": div(total["sig_str_landed"], total["sig_str_att"], 100),
         "str_def": None if not opp["sig_str_att"] else 100 - opp["sig_str_landed"] / opp["sig_str_att"] * 100,
+        "td_counts": (total["td_landed"], total["td_att"]),
         "td15": div(total["td_landed"], seconds, 900),
         "td_acc": div(total["td_landed"], total["td_att"], 100),
         "td_def": None if not opp["td_att"] else 100 - opp["td_landed"] / opp["td_att"] * 100,
@@ -196,6 +198,10 @@ class Prediction:
     warnings: list = field(default_factory=list)
     saved: bool = False
     retrospective: bool = False
+    methods: list = field(default_factory=list)  # (способ, P(A этим способом), P(B этим способом))
+    methods_useful: bool = False
+    weight_class: str | None = None
+    rounds: int = 3
 
 
 def _sigmoid(x: float) -> float:
@@ -203,7 +209,8 @@ def _sigmoid(x: float) -> float:
 
 
 def predict(
-    conn: sqlite3.Connection, query_a: str, query_b: str, as_of: str, today: str, source: str = "ufcstats"
+    conn: sqlite3.Connection, query_a: str, query_b: str, as_of: str, today: str, source: str = "ufcstats",
+    rounds: int = 3, weight_class: str | None = None,
 ) -> Prediction:
     a = find_fighter(conn, query_a, source)
     b = find_fighter(conn, query_b, source)
@@ -220,7 +227,8 @@ def predict(
     target = FightRecord(-1, "hypothetical", as_of, a["id"], b["id"],
                          a["source_fighter_id"], b["source_fighter_id"], "nc")
     ratings[-1] = (final.get(a["id"], 1500.0), final.get(b["id"], 1500.0))
-    features = build_features(conn, records + [target], ratings)
+    vectors = build_vectors(conn, records + [target])
+    features = difference_features(vectors, ratings)
 
     x = np.array([features[r.fight_id] for r in decisive], dtype=float)
     y = np.array([int(r.result == "a") for r in decisive])
@@ -244,6 +252,19 @@ def predict(
                         max(r.date for r in records), len(decisive), effects)
     result.retrospective = as_of < today
     _assess(result, today)
+
+    # Способ победы. Категорию берём из параметра, иначе из последних боёв бойцов (более тяжёлую).
+    known = [w for w in (summary_a["weight_class"], summary_b["weight_class"]) if w]
+    result.weight_class = weight_class or (max(known, key=weight_limit) if known else None)
+    result.rounds = rounds
+    mx, my, mdates, mkeys = method_dataset(records, vectors)
+    info, result.methods_useful = fit_method(mx, my, mdates, mkeys, result.weight_class, rounds)
+    vec_a, vec_b = vectors[-1]
+    given_a = predict_method(mx, my, mdates, mkeys, vec_a, vec_b, result.weight_class, rounds, info)
+    given_b = predict_method(mx, my, mdates, mkeys, vec_b, vec_a, result.weight_class, rounds, info)
+    result.methods = [
+        (label, p_a * float(given_a[k]), (1 - p_a) * float(given_b[k])) for k, label in enumerate(CLASSES)
+    ]
     return result
 
 
@@ -353,6 +374,16 @@ def format_prediction(p: Prediction) -> str:
     for w in p.warnings:
         lines.append(f"  ! {w}")
 
+    if p.methods:
+        lines.append(f"\nСпособ победы ({p.weight_class or 'категория неизвестна'}, {p.rounds} раунда(ов)):")
+        lines.append(f"  {'':<20}{a['name'][:22]:>23}{b['name'][:22]:>23}{'всего':>9}")
+        for label, pa, pb in p.methods:
+            lines.append(f"  {label:<20}{pa:>23.0%}{pb:>23.0%}{pa + pb:>9.0%}")
+        distance = p.methods[2][1] + p.methods[2][2]
+        lines.append(f"  Досрочное завершение: {1 - distance:.0%}. Бой пройдёт все раунды: {distance:.0%}.")
+        if not p.methods_useful:
+            lines.append("  Модель способа не лучше средних частот, поэтому показаны частоты для такой категории.")
+
     lines.append("\nЧто повлияло (на сколько пунктов эта группа сдвинула прогноз):")
     for group, effect in p.group_effects:
         if abs(effect) < 0.005:
@@ -375,6 +406,8 @@ def format_prediction(p: Prediction) -> str:
         row("Точность / защита ударов, %", f"{num(a['str_acc'], '{:.0f}')} / {num(a['str_def'], '{:.0f}')}",
             f"{num(b['str_acc'], '{:.0f}')} / {num(b['str_def'], '{:.0f}')}"),
         row("Тейкдаунов за 15 минут", num(a["td15"]), num(b["td15"])),
+        row("Тейкдауны: успешно из попыток", f"{a['td_counts'][0]} из {a['td_counts'][1]}",
+            f"{b['td_counts'][0]} из {b['td_counts'][1]}"),
         row("Точность / защита тейкдаунов, %", f"{num(a['td_acc'], '{:.0f}')} / {num(a['td_def'], '{:.0f}')}",
             f"{num(b['td_acc'], '{:.0f}')} / {num(b['td_def'], '{:.0f}')}"),
         row("Попыток сабмишена за 15 минут", num(a["sub15"]), num(b["sub15"])),
@@ -390,8 +423,8 @@ def format_prediction(p: Prediction) -> str:
         if not f["history"]:
             lines.append("  нет боёв в UFC")
 
-    lines.append("\nЧего эта версия не делает: не оценивает способ победы и ход по раундам, не знает о травмах,")
-    lines.append("весогонке и коротком уведомлении. Это оценка модели, а не гарантия результата.")
+    lines.append("\nЧего эта версия не делает: не оценивает ход по раундам, не знает о травмах, весогонке")
+    lines.append("и коротком уведомлении. Это оценка модели, а не гарантия результата.")
     lines.append("Источники: набор Greco1899/scrape_ufc_stats (данные UFCStats).")
     for f in (a, b):
         if f["url"]:

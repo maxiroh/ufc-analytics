@@ -187,6 +187,28 @@ def _cmd_train(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_train_method(args: argparse.Namespace) -> int:
+    try:
+        from ufc.models.method import evaluate_method, format_method_report
+    except ImportError as exc:
+        print(f"Не установлены библиотеки машинного обучения ({exc.name}).")
+        return 1
+    path = Path(args.db) if args.db else config.DB_PATH
+    if not path.exists():
+        print(f"Файл базы не найден: {path}")
+        return 1
+    conn = connect(path)
+    try:
+        report = evaluate_method(conn, args.source, final=args.final)
+    except NotEnoughData as exc:
+        print(exc)
+        return 1
+    finally:
+        conn.close()
+    print(format_method_report(report))
+    return 0
+
+
 def _cmd_predict(args: argparse.Namespace) -> int:
     try:
         from ufc.predict import PredictError, format_prediction, predict, save_prediction, split_matchup
@@ -210,10 +232,13 @@ def _cmd_predict(args: argparse.Namespace) -> int:
     conn = connect(path)
     try:
         query_a, query_b = split_matchup(args.matchup)
-        result = predict(conn, query_a, query_b, as_of=as_of, today=today, source=args.source)
+        result = predict(
+            conn, query_a, query_b, as_of=as_of, today=today, source=args.source,
+            rounds=args.rounds, weight_class=args.weight,
+        )
         if as_of >= today and not args.no_save:
             save_prediction(conn, result, today)
-    except PredictError as exc:
+    except (PredictError, NotEnoughData) as exc:
         print(exc)
         return 1
     finally:
@@ -421,6 +446,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_pred = sub.add_parser("predict", help="прогноз боя: predict Имя Фамилия vs Имя Фамилия")
     p_pred.add_argument("matchup", nargs="+", help="два имени через vs")
     p_pred.add_argument("--date", help="дата боя ГГГГ-ММ-ДД (по умолчанию сегодня)")
+    p_pred.add_argument("--rounds", type=int, choices=(3, 5), default=3, help="длина боя (главные и титульные: 5)")
+    p_pred.add_argument("--weight", help='весовая категория, например "Welterweight"')
     p_pred.add_argument("--no-save", action="store_true", help="не записывать прогноз в журнал")
     p_pred.add_argument("--source", default=config.SOURCE_UFCSTATS, help="источник в базе")
     p_pred.add_argument("--db", help="путь к файлу базы (по умолчанию data/ufc.db)")
@@ -429,6 +456,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_hist = sub.add_parser("history", help="журнал прогнозов и фактические исходы")
     p_hist.add_argument("--db", help="путь к файлу базы (по умолчанию data/ufc.db)")
     p_hist.set_defaults(func=_cmd_history)
+
+    p_method = sub.add_parser("train-method", help="проверить модель способа победы")
+    p_method.add_argument("--final", action="store_true", help="показать результат на тестовых боях")
+    p_method.add_argument("--source", default=config.SOURCE_UFCSTATS, help="источник в базе")
+    p_method.add_argument("--db", help="путь к файлу базы (по умолчанию data/ufc.db)")
+    p_method.set_defaults(func=_cmd_train_method)
 
     p_env = sub.add_parser("check-env", help="проверить Python, macOS и библиотеки")
     p_env.add_argument("--deep", action="store_true", help="мини-обучение моделей")

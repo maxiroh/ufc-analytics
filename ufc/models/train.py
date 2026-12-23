@@ -138,7 +138,12 @@ def bootstrap_difference(p_new, p_old, y, dates, rounds: int = 2000, seed: int =
         t = np.asarray(y, dtype=float)
         return -(t * np.log(p) + (1 - t) * np.log(1 - p))
 
-    diff = losses(p_new) - losses(p_old)
+    return paired_interval(losses(p_new) - losses(p_old), dates, rounds, seed)
+
+
+def paired_interval(diff, dates, rounds: int = 2000, seed: int = 0):
+    """Средняя разница потерь по боям и 95% интервал (выборка целыми датами)."""
+    diff = np.asarray(diff, dtype=float)
     _, group = np.unique(np.asarray(dates), return_inverse=True)
     sums = np.bincount(group, weights=diff)
     sizes = np.bincount(group)
